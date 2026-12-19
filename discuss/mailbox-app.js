@@ -1,5 +1,5 @@
 
-window.MAILBOX_API_URL=window.MAILBOX_API_URL||'https://script.google.com/macros/s/AKfycbzAoHcLJCRXsFnsj8WXxJGIGsfTI4HPYKPrsr4iS6mzbPqi0SVMx3IWDosWZtFFconD/exec';
+window.MAILBOX_API_URL=window.MAILBOX_API_URL||'https://script.google.com/macros/s/AKfycbzzUSPlJf6mQXI-vPKlwrIuiBygjQ3z8EM3NSn4FHzVeo3nClcxXuzoMg_6iIhMOzE6/exec';
 const MailboxAPI=(()=>{
  const inFlightRequests=new Map();
  const READ_ACTIONS=new Set(['mailbox','getMessage','getThread','bootstrap','listMailboxUsers','listThreadProfileImages','suggestRecipients','getProfile']);
@@ -41,7 +41,7 @@ const MailboxAPI=(()=>{
    if(savedUser)localStorage.setItem('mailbox_user',savedUser);
  }
  const requireLogin=()=>{if(!token())location.href='login.html'};
- return{request,token,user,setSession,clearSession,requireLogin,logout:()=>request('logout',{token:token()}),bootstrap:()=>request('bootstrap',{token:token()}),list:(folder,search='',page=1,pageSize=25,sort='date-desc')=>request('mailbox',{token:token(),folder,search,page,pageSize,sort}),get:mailId=>request('getMessage',{token:token(),mailId}),getThread:mailId=>request('getThread',{token:token(),mailId}),suggestRecipients:query=>request('suggestRecipients',{token:token(),query}),send:payload=>request('sendMessage',Object.assign({token:token()},payload)),draft:payload=>request('saveDraft',Object.assign({token:token()},payload)),update:payload=>request('updateMessage',Object.assign({token:token()},payload))}
+ return{request,token,user,setSession,clearSession,requireLogin,logout:()=>request('logout',{token:token()}),bootstrap:()=>request('bootstrap',{token:token()}),list:(folder,search='',page=1,pageSize=25,sort='date-desc')=>request('mailbox',{token:token(),folder,search,page,pageSize,sort}),get:mailId=>request('getMessage',{token:token(),mailId}),getThread:mailId=>request('getThread',{token:token(),mailId}),suggestRecipients:query=>request('suggestRecipients',{token:token(),query}),send:payload=>request('sendMessage',Object.assign({token:token()},payload)),draft:payload=>request('saveDraft',Object.assign({token:token()},payload)),update:payload=>request('updateMessage',Object.assign({token:token()},payload)),recallPreview:mailId=>request('recallPreview',{token:token(),mailId}),recall:(mailId,recipientUserIds)=>request('recallMessage',{token:token(),mailId,recipientUserIds})}
 })();
 
 (() => {
@@ -933,11 +933,15 @@ async function load(page=1,opts={}){
 function showInboxCount(n){const b=$('inboxCount');if(n>0){b.textContent=n;b.classList.remove('hidden')}else b.classList.add('hidden')}
 
 function sentStatusMarkup(m){
-  // A row in SENT is displayed only after the backend has saved the message.
-  // No recipient read/delivery receipt is requested or inferred.
+  const total=Number(m.recipientCount||0), opened=Number(m.recipientReadCount||0);
+  if(total>0 && opened>0){
+    return `<span class="mail-status is-delivered" title="Opened by ${opened} of ${total} recipient(s)" aria-label="Opened by ${opened} of ${total} recipients"><i class="bi bi-envelope-open"></i></span>`;
+  }
+  if(total>0){
+    return `<span class="mail-status is-delivered" title="Not opened by any recipient yet" aria-label="Not opened by any recipient"><i class="bi bi-check-circle"></i></span>`;
+  }
   return '<span class="mail-status is-delivered" title="Sent" aria-label="Sent"><i class="bi bi-check-circle"></i></span>';
 }
-
 
 
 function mailDateParts(value) {
@@ -994,6 +998,7 @@ function renderMailRow(m){
      <button class="star ${m.isStarred?'active':''}" data-star="${escAttr(m.mailId)}" title="${m.isStarred?'Unstar':'Star'}">
        <i class="bi ${m.isStarred?'bi-star-fill':'bi-star'}"></i>
      </button>
+     ${sent && Number(m.recipientCount||0)>Number(m.recipientReadCount||0) ? `<button class="icon-btn recall-mail-btn" data-recall="${escAttr(m.mailId)}" title="Recall unopened recipients" aria-label="Recall unopened recipients"><i class="bi bi-arrow-counterclockwise"></i></button>`:''}
      ${Number(m.conversationCount||1)>1?`<span class="conversation-count" title="${Number(m.conversationCount)} messages in this conversation">${Number(m.conversationCount)}</span>`:''}
    </div>
  </div>`;
@@ -1021,6 +1026,37 @@ function renderList(){
 
 }
 
+async function showRecallRecipientPicker(mailId){
+  const data=await MailboxAPI.recallPreview(mailId);
+  const recipients=Array.isArray(data.recipients)?data.recipients:[];
+  if(!recipients.length){showAlert('All recipients have already opened this message.','info',3500);return null;}
+  const layer=document.createElement('div');
+  layer.className='recall-picker-overlay';
+  layer.style.cssText='position:fixed;inset:0;z-index:10050;background:rgba(15,23,42,.48);display:flex;align-items:center;justify-content:center;padding:18px;';
+  layer.innerHTML=`<div role="dialog" aria-modal="true" aria-labelledby="recallPickerTitle" class="confirm-dialog">
+    <h3 id="recallPickerTitle" style="margin:0 0 8px;font-size:18px">Recall message</h3>
+    <p style="margin:0 0 14px;color:#64748b;font-size:13px">Select the recipients who have not opened this message. Opened messages will remain in their inboxes.</p>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:9px;font-size:13px"><label><input type="checkbox" data-recall-all checked> Select all unopened</label><span>${recipients.length} unopened</span></div>
+    <div style="border:1px solid #e2e8f0;border-radius:9px;padding:8px 12px;display:grid;gap:9px;">${recipients.map(r=>`<label style="display:flex;gap:9px;align-items:center;font-size:14px"><input type="checkbox" data-recall-user="${escAttr(r.userId)}" checked><span>${esc(r.name||r.email||'Recipient')}</span><span style="margin-left:auto;color:#64748b;font-size:12px">${esc(r.email||'')}</span></label>`).join('')}</div>
+    <div style="display:flex;justify-content:flex-end;gap:9px;margin-top:18px"><button type="button" data-recall-cancel class="confirm-btn">Cancel</button><button type="button" data-recall-submit class="confirm-btn primary">Recall selected</button></div>
+  </div>`;
+  document.body.appendChild(layer);
+  const all=layer.querySelector('[data-recall-all]');
+  const items=()=>Array.from(layer.querySelectorAll('[data-recall-user]'));
+  all.addEventListener('change',()=>items().forEach(x=>x.checked=all.checked));
+  items().forEach(x=>x.addEventListener('change',()=>{all.checked=items().every(y=>y.checked);all.indeterminate=items().some(y=>y.checked)&&!all.checked;}));
+  return await new Promise(resolve=>{
+    const close=value=>{layer.remove();resolve(value)};
+    layer.querySelector('[data-recall-cancel]').addEventListener('click',()=>close(null));
+    layer.addEventListener('click',e=>{if(e.target===layer)close(null)});
+    layer.querySelector('[data-recall-submit]').addEventListener('click',()=>{
+      const selected=items().filter(x=>x.checked).map(x=>x.dataset.recallUser);
+      if(!selected.length){showAlert('Select at least one unopened recipient.','warning',3000);return;}
+      close(selected);
+    });
+  });
+}
+
 // One set of delegated handlers serves every rendered row; no per-row listener churn.
 $('mailList').addEventListener('change',e=>{
  const checkbox=e.target.closest('[data-select]');
@@ -1030,6 +1066,23 @@ $('mailList').addEventListener('change',e=>{
  updateToolbar();
 });
 $('mailList').addEventListener('click',async e=>{
+ const recall=e.target.closest('[data-recall]');
+ if(recall){
+   e.stopPropagation();
+   const id=recall.dataset.recall;
+   recall.disabled=true;
+   try{
+     const selected=await showRecallRecipientPicker(id);
+     if(!selected)return;
+     const result=await MailboxAPI.recall(id,selected);
+     invalidateFolderCache('SENT');folderViews.clear();threadCache.delete(String(id));
+     await load(currentPage,{silent:true});
+     showAlert(result.message||'Recall completed.','success',4500);
+   }catch(err){
+     showAlert(err.message||'Unable to recall this message.','error',4500);
+   }finally{recall.disabled=false;}
+   return;
+ }
  const star=e.target.closest('[data-star]');
  if(star){
    e.stopPropagation();
