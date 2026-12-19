@@ -9,6 +9,17 @@
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="stylesheet" href="mailbox-common.css">
 <link rel="stylesheet" href="mailbox-mobile.css">
+
+<style>
+.signature-modal{position:fixed;inset:0;z-index:1200;background:rgba(15,23,42,.58);display:none;align-items:center;justify-content:center;padding:18px}
+.signature-modal.show{display:flex}
+.signature-dialog{width:min(760px,100%);max-height:min(90vh,850px);overflow:auto;background:var(--surface,#fff);color:var(--text,#172033);border-radius:16px;padding:20px;box-shadow:0 24px 70px rgba(0,0,0,.28)}
+.signature-dialog-head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start}.signature-dialog-head h3{margin:0 0 5px}.signature-dialog-head p{margin:0;color:var(--muted,#64748b);font-size:13px}
+.signature-usage-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:18px 0 12px}.signature-usage-row label{font-weight:600;font-size:13px}.signature-usage-row select{min-width:220px;padding:8px 10px;border:1px solid var(--border,#cbd5e1);border-radius:8px;background:transparent;color:inherit}
+.signature-editor-toolbar{display:flex;gap:6px;flex-wrap:wrap;padding:8px;border:1px solid var(--border,#cbd5e1);border-bottom:0;border-radius:10px 10px 0 0}.signature-editor-toolbar button{border:1px solid var(--border,#cbd5e1);background:transparent;color:inherit;border-radius:6px;padding:6px 9px;cursor:pointer}.signature-color-tool{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--border,#cbd5e1);border-radius:6px;padding:3px 6px;font-size:12px;color:inherit}.signature-color-tool input{width:25px;height:25px;padding:0;border:0;background:transparent;cursor:pointer}
+.signature-html-editor,.signature-html-source{width:100%;min-height:220px;max-height:42vh;overflow:auto;border:1px solid var(--border,#cbd5e1);border-radius:0 0 10px 10px;padding:14px;background:var(--input-bg,#fff);color:inherit;font:14px/1.5 Arial,sans-serif;outline:none}.signature-html-source{display:block;resize:vertical;font-family:ui-monospace,monospace;white-space:pre;tab-size:2}.signature-html-editor.hidden,.signature-html-source.hidden{display:none!important}.signature-html-editor:empty:before{content:attr(data-placeholder);color:#94a3b8}.signature-editor-hint,.signature-editor-status{font-size:12px;color:var(--muted,#64748b);margin:9px 0}.signature-dialog-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:14px}
+</style>
+
 </head>
 <body>
 <div class="app">
@@ -214,7 +225,7 @@
 </div>
 </div>
 
-<div id="successModal" class="modal"><div class="success-box"><div class="success-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg></div><h3>Message Sent</h3><p>Your message has been successfully delivered.</p><div id="successReference" class="reference">Reference: —</div><div class="success-actions"><button id="successOk" class="send-btn success-ok">OK</button></div></div></div>
+<div id="successModal" class="modal"><div class="success-box"><div class="success-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg></div><h3>Message Sent</h3><p id="successMessage">Your message has been successfully delivered.</p><div id="successReference" class="reference">Reference: —</div><div class="success-actions"><button id="successOk" class="send-btn success-ok">OK</button></div></div></div>
 <div id="loadingOverlay" class="loading-overlay" aria-hidden="true"><div class="loading-box"><span class="big-spinner" aria-label="Loading"></span></div></div>
 
 <div id="unifiedAlert" class="alert-box" role="alert">
@@ -236,6 +247,21 @@
   </div>
 </div>
 
+
+<!-- Personal HTML email signature editor -->
+<div id="signatureModal" class="signature-modal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="signatureModalTitle">
+  <div class="signature-dialog">
+    <div class="signature-dialog-head"><div><h3 id="signatureModalTitle">My email signature</h3><p>Create a reusable signature using the visual editor or edit its HTML source.</p></div><button type="button" id="signatureClose" class="icon-btn" aria-label="Close signature editor">×</button></div>
+    <div class="signature-usage-row"><label for="signatureUsage">Automatically insert signature in</label><select id="signatureUsage"><option value="new">New messages only</option><option value="reply">Replies only</option><option value="both">New messages and replies</option><option value="none">Do not insert automatically</option></select></div>
+    <div class="signature-editor-toolbar"><button type="button" data-signature-cmd="bold"><b>B</b></button><button type="button" data-signature-cmd="italic"><i>I</i></button><button type="button" data-signature-cmd="underline"><u>U</u></button><button type="button" data-signature-cmd="insertUnorderedList">• List</button><button type="button" data-signature-cmd="justifyLeft">Align left</button><button type="button" data-signature-cmd="justifyCenter">Centre</button><label class="signature-color-tool" title="Change selected text colour">Text <input type="color" id="signatureTextColour" value="#202124" aria-label="Text colour"></label><label class="signature-color-tool" title="Change selected text background colour">Background <input type="color" id="signatureBackgroundColour" value="#fff2a8" aria-label="Text background colour"></label><button type="button" id="signatureSourceToggle"><i class="bi bi-code-slash"></i> HTML source</button></div>
+    <div id="signatureHtmlEditor" class="signature-html-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Type or paste your signature here…"></div>
+    <textarea id="signatureHtmlSource" class="signature-html-source hidden" spellcheck="false" placeholder="Enter HTML signature markup here…"></textarea>
+    <p class="signature-editor-hint">You can type, paste formatted content, insert links and switch to HTML source mode for precise editing. Leave it empty to remove your saved signature.</p>
+    <p id="signatureEditorStatus" class="signature-editor-status" role="status"></p>
+    <div class="signature-dialog-actions"><button type="button" id="signatureCancel" class="secondary-btn">Cancel</button><button type="button" id="signatureSave" class="send-btn">Save signature</button></div>
+  </div>
+</div>
+
 <!-- Recipient directory picker -->
 <div id="recipientDirectoryModal" class="recipient-directory-modal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="recipientDirectoryTitle">
   <div class="recipient-directory-dialog">
@@ -246,7 +272,7 @@
   </div>
 </div>
 
-<script src="mailbox-app.js?v=4" defer></script>
+<script src="mailbox-app.js?v=7" defer></script>
 <script src="mailbox-profile.js?v=2" defer></script>
 </body>
 </html>

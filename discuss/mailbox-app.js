@@ -1,5 +1,5 @@
 
-window.MAILBOX_API_URL=window.MAILBOX_API_URL||'https://script.google.com/macros/s/AKfycbzzUSPlJf6mQXI-vPKlwrIuiBygjQ3z8EM3NSn4FHzVeo3nClcxXuzoMg_6iIhMOzE6/exec';
+window.MAILBOX_API_URL=window.MAILBOX_API_URL||'https://script.google.com/macros/s/AKfycbwqaSdyJYSdncTTF4cR8qL5Ua8bqo6UpW5gtU4Rh1QooqTb_nhVNaE3lTE_E9UKrun7/exec';
 const MailboxAPI=(()=>{
  const inFlightRequests=new Map();
  const READ_ACTIONS=new Set(['mailbox','getMessage','getThread','bootstrap','listMailboxUsers','listThreadProfileImages','suggestRecipients','getProfile']);
@@ -41,7 +41,7 @@ const MailboxAPI=(()=>{
    if(savedUser)localStorage.setItem('mailbox_user',savedUser);
  }
  const requireLogin=()=>{if(!token())location.href='login.html'};
- return{request,token,user,setSession,clearSession,requireLogin,logout:()=>request('logout',{token:token()}),bootstrap:()=>request('bootstrap',{token:token()}),list:(folder,search='',page=1,pageSize=25,sort='date-desc')=>request('mailbox',{token:token(),folder,search,page,pageSize,sort}),get:mailId=>request('getMessage',{token:token(),mailId}),getThread:mailId=>request('getThread',{token:token(),mailId}),suggestRecipients:query=>request('suggestRecipients',{token:token(),query}),send:payload=>request('sendMessage',Object.assign({token:token()},payload)),draft:payload=>request('saveDraft',Object.assign({token:token()},payload)),update:payload=>request('updateMessage',Object.assign({token:token()},payload)),recallPreview:mailId=>request('recallPreview',{token:token(),mailId}),recall:(mailId,recipientUserIds)=>request('recallMessage',{token:token(),mailId,recipientUserIds})}
+ return{request,token,user,setSession,clearSession,requireLogin,logout:()=>request('logout',{token:token()}),bootstrap:()=>request('bootstrap',{token:token()}),getUserSignature:()=>request('getUserSignature',{token:token()}),saveUserSignature:payload=>request('saveUserSignature',Object.assign({token:token()},payload)),list:(folder,search='',page=1,pageSize=25,sort='date-desc')=>request('mailbox',{token:token(),folder,search,page,pageSize,sort}),get:mailId=>request('getMessage',{token:token(),mailId}),getThread:mailId=>request('getThread',{token:token(),mailId}),suggestRecipients:query=>request('suggestRecipients',{token:token(),query}),send:payload=>request('sendMessage',Object.assign({token:token()},payload)),draft:payload=>request('saveDraft',Object.assign({token:token()},payload)),update:payload=>request('updateMessage',Object.assign({token:token()},payload)),recallPreview:mailId=>request('recallPreview',{token:token(),mailId}),recall:(mailId,recipientUserIds)=>request('recallMessage',{token:token(),mailId,recipientUserIds})}
 })();
 
 (() => {
@@ -59,6 +59,8 @@ const threadCache=new Map();
 const threadCacheTTL=120000;
 const CACHE_TTL=60000;
 let splitterDragging=false;
+let savedUserSignature={html:'',use:'both'};
+let signatureLoadPromise=null;
 const user=MailboxAPI.user()||{};
 $('avatar').textContent=initials(user.name||user.fullName,user.email||user.emailAddress);
 
@@ -371,7 +373,7 @@ const ComposerManager = (() => {
         <div class="compose-row"><label class="compose-label" for="recipient-bcc">Bcc <button type="button" class="recipient-directory-trigger" data-open-recipient-directory="bcc" title="Choose from Mail ID Details" aria-label="Choose Bcc recipients"><i class="bi bi-chevron-down"></i></button></label><div class="recipient-box" data-recipient-box="bcc"><div class="recipient-chips" data-chips="bcc"></div><input id="recipient-bcc" class="compose-input recipient-entry" data-field="bcc" autocomplete="off" placeholder="Optional"><div class="autocomplete" data-role="suggestions-bcc"></div></div></div>
         <div class="compose-row"><label class="compose-label">Subject</label><input class="compose-input" data-field="subject" placeholder="Subject"></div>
         <div class="editor-tools" role="toolbar" aria-label="Message formatting">
-          <select data-editor-select="fontName" title="Font family"><option value="Arial">Arial</option><option value="Calibri">Calibri</option><option value="Georgia">Georgia</option><option value="Tahoma">Tahoma</option><option value="Times New Roman">Times New Roman</option><option value="Verdana">Verdana</option><option value="Courier New">Courier New</option></select>
+          <button type="button" data-action="signature" title="Create or edit your saved email signature"><i class="bi bi-pen"></i> Signature</button><span class="editor-tool-separator"></span><select data-editor-select="fontName" title="Font family"><option value="Arial">Arial</option><option value="Calibri">Calibri</option><option value="Georgia">Georgia</option><option value="Tahoma">Tahoma</option><option value="Times New Roman">Times New Roman</option><option value="Verdana">Verdana</option><option value="Courier New">Courier New</option></select>
           <select data-editor-select="fontSize" title="Font size"><option value="2">Small</option><option value="3" selected>Normal</option><option value="4">Large</option><option value="5">Larger</option><option value="6">Huge</option><option value="7">Maximum</option></select>
           <span class="editor-tool-separator"></span>
           <button type="button" data-cmd="bold" title="Bold"><b>B</b></button><button type="button" data-cmd="italic" title="Italic"><i>I</i></button><button type="button" data-cmd="underline" title="Underline"><u>U</u></button><button type="button" data-cmd="strikeThrough" title="Strikethrough"><s>S</s></button><button type="button" data-cmd="superscript" title="Superscript">x<sup>2</sup></button><button type="button" data-cmd="subscript" title="Subscript">x<sub>2</sub></button>
@@ -451,6 +453,15 @@ const ComposerManager = (() => {
       ['to','cc','bcc'].forEach(field => String(message[field] || message[field.toUpperCase()] || '').split(/[;,]+/).map(v=>v.trim()).filter(Boolean).forEach(v=>addRecipient(state,field,v,false)));
     }
 
+    // Automatically append the saved signature to new messages and replies only.
+    const signatureApplies = savedUserSignature.html && (
+      (mode === 'new' && ['new','both'].includes(savedUserSignature.use)) ||
+      (['reply','replyAll'].includes(mode) && ['reply','both'].includes(savedUserSignature.use))
+    );
+    if (signatureApplies && mode !== 'draft') {
+      bodyEl.innerHTML = '<br><br>' + savedUserSignature.html;
+    }
+
     Object.defineProperty(bodyEl, 'value', { get() { return this.innerHTML; }, set(v) { this.innerHTML = v || ''; }, configurable: true });
 
     if (mode === 'forward' && attachments.length) prepareForwardAttachments(state, attachments);
@@ -463,6 +474,7 @@ const ComposerManager = (() => {
     const tab = state.tab;
     tab.addEventListener('click', (e) => { if (e.target.closest('.compose-tab-close')) { requestCloseComposer(state.id); return; } activateComposer(state.id); });
     el.querySelector('[data-action="close"]').addEventListener('click', () => requestCloseComposer(state.id));
+    el.querySelector('[data-action="signature"]').addEventListener('click', () => openSignatureEditor());
     // Move a recipient chip between To, Cc and Bcc by dragging it to another field.
     el.addEventListener('dragstart', e => {
       const chip=e.target.closest('.recipient-chip[data-recipient-email]');
@@ -797,10 +809,30 @@ const ComposerManager = (() => {
     if (state.sending) return;
     const el = state.el;
     el.querySelector('[data-role="alert"]').classList.add('hidden');
+    // Validate text still sitting in the recipient inputs before committing chips.
+    for (const field of ['to', 'cc', 'bcc']) {
+      const input = el.querySelector(`[data-field="${field}"]`);
+      const pending = input.value.trim()
+        ? input.value.split(/[;,]+/).map(x => x.trim()).filter(Boolean)
+        : [];
+      const invalid = pending.filter(email => !validEmail(email));
+      if (invalid.length) {
+        showAlert('Please correct this email address: ' + invalid.join(', '), 'warning');
+        input.focus();
+        return;
+      }
+    }
+
     const to = recipientValue(state, 'to');
     const cc = recipientValue(state, 'cc');
     const bcc = recipientValue(state, 'bcc');
-    if (!to) { showAlert('Please enter at least one recipient.', 'warning'); el.querySelector('[data-field="to"]').focus(); return; }
+    if (!to) { showAlert('Please enter at least one recipient in To.', 'warning'); el.querySelector('[data-field="to"]').focus(); return; }
+    const all = [...to.split(',').map(x=>x.trim()), ...cc.split(',').map(x=>x.trim()), ...bcc.split(',').map(x=>x.trim())].filter(Boolean);
+    const bad = all.filter(email => !validEmail(email));
+    if (bad.length) {
+      showAlert('Please correct these email addresses: ' + [...new Set(bad)].join(', '), 'warning');
+      return;
+    }
     const subject = el.querySelector('[data-field="subject"]').value.trim();
     if (!subject) {
       const ok = await showConfirm({
@@ -832,7 +864,23 @@ const ComposerManager = (() => {
       if (state.draftMailId) { MailboxAPI.update({mailId:state.draftMailId,Folder:'TRASH',Is_Deleted:'YES'}).catch(()=>{}); invalidateFolderCache('DRAFT'); }
       closeComposer(state.id, 'sent');
       $('successReference').textContent = 'Reference: ' + (result.referenceNo || '—');
+      const successMessage = $('successMessage');
+      if (successMessage) {
+        const externalCount = Number(result.externalRecipientCount || 0);
+        if (externalCount && result.externalForwarded) {
+          successMessage.textContent = `Discuss Mail message saved and forwarded to ${externalCount} external recipient(s).`;
+        } else if (externalCount && result.externalError) {
+          successMessage.textContent = `Discuss Mail message saved, but forwarding to ${externalCount} external recipient(s) failed: ${result.externalError}`;
+        } else if (externalCount) {
+          successMessage.textContent = `Discuss Mail message saved. External forwarding status was not confirmed.`;
+        } else {
+          successMessage.textContent = 'Your message has been successfully sent.';
+        }
+      }
       $('successModal').classList.add('show');
+      if (Number(result.externalRecipientCount || 0) && result.externalError) {
+        showAlert('Message saved in Discuss Mail, but external forwarding failed: ' + result.externalError, 'warning', 8000);
+      }
       invalidateFolderCache('SENT'); invalidateFolderCache('INBOX');
       await load(1);
     } catch (err) { setSendingState(state, false); showAlert(err.message || 'Unable to send message.', 'error'); el.querySelector('[data-role="status"]').textContent = ''; }
@@ -1237,7 +1285,7 @@ async function openDraft(id){
    const result=await MailboxAPI.get(id);
    const draft=result.message||result.data||result;
    const message=Object.assign({},row,draft,{mailId:id});
-   ComposerManager.createComposer('draft',message,[]);
+   createComposerAfterSignature('draft',message,[]);
  }catch(err){showAlert(err.message||'Unable to open draft for editing.','error');}
 }
 
@@ -1257,7 +1305,7 @@ async function threadMessageAction(mailId,action){
  const item=threadMessages.find(x=>String(x.message.mailId)===String(mailId));if(!item)return;
  const m=item.message;
  if(action==='reply'||action==='replyAll'||action==='forward'){
-   ComposerManager.createComposer(action,m,item.attachments||[]);return;
+   createComposerAfterSignature(action,m,item.attachments||[]);return;
  }
  let changes={};
  if(action==='star')changes.Is_Starred=m.isStarred?'NO':'YES';
@@ -1316,9 +1364,92 @@ function openThreadPopup(printAfterOpen=false){
 function closeRead(){selectedMailId='';selectedThreadMailId='';selectedMessage=null;selectedAttachments=[];threadMessages=[];$('readContent').classList.add('hidden');$('readEmpty').classList.remove('hidden');$('readPane').classList.remove('mobile-show');$('foldersWorkspace').classList.add('reading-hidden');renderList()}
 
 /* =========================================================
+   USER HTML SIGNATURE EDITOR
+   ========================================================= */
+async function createComposerAfterSignature(...args){try{await ensureUserSignatureLoaded();}catch(err){console.warn('Signature unavailable:',err);}return ComposerManager.createComposer(...args);}
+async function ensureUserSignatureLoaded(){
+ if(signatureLoadPromise)return signatureLoadPromise;
+ signatureLoadPromise=MailboxAPI.getUserSignature().then(r=>{savedUserSignature={html:String(r.signatureHtml||''),use:String(r.signatureUse||'both')};return savedUserSignature;}).catch(err=>{signatureLoadPromise=null;throw err;});
+ return signatureLoadPromise;
+}
+async function openSignatureEditor(){
+ try{await ensureUserSignatureLoaded();}catch(err){showAlert('Unable to load saved signature: '+(err.message||err),'error');return;}
+ const modal=$('signatureModal');
+ if(!modal)return;
+ const editor=$('signatureHtmlEditor');
+ const source=$('signatureHtmlSource');
+ const usage=$('signatureUsage');
+ const status=$('signatureEditorStatus');
+ editor.innerHTML=savedUserSignature.html||'';
+ source.value=savedUserSignature.html||'';
+ signatureSavedRange=null;
+ source.classList.add('hidden'); editor.classList.remove('hidden');
+ $('signatureSourceToggle').dataset.mode='visual';
+ $('signatureSourceToggle').innerHTML='<i class="bi bi-code-slash"></i> HTML source';
+ usage.value=savedUserSignature.use||'both'; status.textContent='';
+ modal.classList.add('show'); modal.setAttribute('aria-hidden','false');
+}
+function closeSignatureEditor(){const modal=$('signatureModal');if(modal){modal.classList.remove('show');modal.setAttribute('aria-hidden','true');}}
+$('signatureClose').addEventListener('click',closeSignatureEditor);
+$('signatureCancel').addEventListener('click',closeSignatureEditor);
+$('signatureSourceToggle').addEventListener('click',()=>{
+ const editor=$('signatureHtmlEditor'),source=$('signatureHtmlSource'),btn=$('signatureSourceToggle');
+ if(btn.dataset.mode==='visual'){source.value=editor.innerHTML;editor.classList.add('hidden');source.classList.remove('hidden');btn.dataset.mode='source';btn.innerHTML='<i class="bi bi-eye"></i> Visual editor';}
+ else{editor.innerHTML=source.value;source.classList.add('hidden');editor.classList.remove('hidden');btn.dataset.mode='visual';btn.innerHTML='<i class="bi bi-code-slash"></i> HTML source';}
+});
+let signatureSavedRange=null;
+function rememberSignatureSelection(){
+ const editor=$('signatureHtmlEditor');
+ const selection=window.getSelection();
+ if(!editor||!selection||!selection.rangeCount)return;
+ const range=selection.getRangeAt(0);
+ if(editor.contains(range.commonAncestorContainer))signatureSavedRange=range.cloneRange();
+}
+function restoreSignatureSelection(){
+ const editor=$('signatureHtmlEditor');
+ if(!editor)return;
+ editor.focus();
+ if(signatureSavedRange){
+  const selection=window.getSelection();selection.removeAllRanges();selection.addRange(signatureSavedRange);
+ }
+}
+const signatureVisualEditor=$('signatureHtmlEditor');
+['keyup','mouseup','input','focus'].forEach(eventName=>signatureVisualEditor.addEventListener(eventName,rememberSignatureSelection));
+document.addEventListener('selectionchange',rememberSignatureSelection);
+document.querySelectorAll('[data-signature-cmd]').forEach(btn=>btn.addEventListener('click',()=>{
+ restoreSignatureSelection();document.execCommand('styleWithCSS',false,true);document.execCommand(btn.dataset.signatureCmd,false,null);rememberSignatureSelection();
+}));
+function applySignatureColour(command,colour){
+ restoreSignatureSelection();
+ document.execCommand('styleWithCSS',false,true);
+ let applied=document.execCommand(command,false,colour);
+ if(!applied&&command==='hiliteColor')document.execCommand('backColor',false,colour);
+ rememberSignatureSelection();
+}
+$('signatureTextColour').addEventListener('input',e=>applySignatureColour('foreColor',e.target.value));
+$('signatureBackgroundColour').addEventListener('input',e=>applySignatureColour('hiliteColor',e.target.value));
+$('signatureSave').addEventListener('click',async()=>{
+ const status=$('signatureEditorStatus');
+ const html=$('signatureHtmlSource').classList.contains('hidden')?$('signatureHtmlEditor').innerHTML:$('signatureHtmlSource').value;
+ const use=$('signatureUsage').value;
+ status.textContent='Saving signature…';$('signatureSave').disabled=true;
+ try{
+  const r=await MailboxAPI.saveUserSignature({signatureHtml:html,signatureUse:use});
+  savedUserSignature={html:String(r.signatureHtml||''),use:String(r.signatureUse||'both')};
+  signatureLoadPromise=Promise.resolve(savedUserSignature);
+  status.textContent='Signature saved. It will be inserted in newly opened composers according to your selection.';
+  showAlert('Email signature saved successfully.','success',3000);
+  setTimeout(closeSignatureEditor,650);
+ }catch(err){status.textContent=err.message||'Unable to save signature.';}
+ finally{$('signatureSave').disabled=false;}
+});
+
+ensureUserSignatureLoaded().catch(err=>console.warn('Unable to load email signature:',err));
+
+/* =========================================================
    WIRE-UP
    ========================================================= */
-$('composeBtn').addEventListener('click',()=>ComposerManager.createComposer('new'));
+$('composeBtn').addEventListener('click',()=>createComposerAfterSignature('new'));
 $('successOk').addEventListener('click',()=>{$('successModal').classList.remove('show');});
 $('backBtn').addEventListener('click',closeRead);
 $('closeReadBtn').addEventListener('click',closeRead);
