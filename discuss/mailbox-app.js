@@ -1,5 +1,5 @@
 
-window.MAILBOX_API_URL=window.MAILBOX_API_URL||'https://script.google.com/macros/s/AKfycbwqaSdyJYSdncTTF4cR8qL5Ua8bqo6UpW5gtU4Rh1QooqTb_nhVNaE3lTE_E9UKrun7/exec';
+window.MAILBOX_API_URL=window.MAILBOX_API_URL||'https://script.google.com/macros/s/AKfycbzaB70sM-1aatZ2HQZj3f4giz9q1Znlg22caOjEPMPMBc36egqs5yeZr9mxAckpZPIi/exec';
 const MailboxAPI=(()=>{
  const inFlightRequests=new Map();
  const READ_ACTIONS=new Set(['mailbox','getMessage','getThread','bootstrap','listMailboxUsers','listThreadProfileImages','suggestRecipients','getProfile']);
@@ -41,7 +41,7 @@ const MailboxAPI=(()=>{
    if(savedUser)localStorage.setItem('mailbox_user',savedUser);
  }
  const requireLogin=()=>{if(!token())location.href='login.html'};
- return{request,token,user,setSession,clearSession,requireLogin,logout:()=>request('logout',{token:token()}),bootstrap:()=>request('bootstrap',{token:token()}),getUserSignature:()=>request('getUserSignature',{token:token()}),saveUserSignature:payload=>request('saveUserSignature',Object.assign({token:token()},payload)),list:(folder,search='',page=1,pageSize=25,sort='date-desc')=>request('mailbox',{token:token(),folder,search,page,pageSize,sort}),get:mailId=>request('getMessage',{token:token(),mailId}),getThread:mailId=>request('getThread',{token:token(),mailId}),suggestRecipients:query=>request('suggestRecipients',{token:token(),query}),send:payload=>request('sendMessage',Object.assign({token:token()},payload)),draft:payload=>request('saveDraft',Object.assign({token:token()},payload)),update:payload=>request('updateMessage',Object.assign({token:token()},payload)),recallPreview:mailId=>request('recallPreview',{token:token(),mailId}),recall:(mailId,recipientUserIds)=>request('recallMessage',{token:token(),mailId,recipientUserIds})}
+ return{request,token,user,setSession,clearSession,requireLogin,logout:()=>request('logout',{token:token()}),bootstrap:()=>request('bootstrap',{token:token()}),getUserSignature:()=>request('getUserSignature',{token:token()}),saveUserSignature:payload=>request('saveUserSignature',Object.assign({token:token()},payload)),list:(folder,search='',page=1,pageSize=25,sort='date-desc',labelId='')=>request('mailbox',{token:token(),folder,search,page,pageSize,sort,labelId}),get:mailId=>request('getMessage',{token:token(),mailId}),getThread:mailId=>request('getThread',{token:token(),mailId}),getLabels:mailId=>request('getLabels',{token:token(),mailId}),createLabel:(labelName,labelColor)=>request('createLabel',{token:token(),labelName,labelColor}),setMessageLabels:(mailId,labelIds)=>request('setMessageLabels',{token:token(),mailId,labelIds}),suggestRecipients:query=>request('suggestRecipients',{token:token(),query}),send:payload=>request('sendMessage',Object.assign({token:token()},payload)),draft:payload=>request('saveDraft',Object.assign({token:token()},payload)),update:payload=>request('updateMessage',Object.assign({token:token()},payload)),recallPreview:mailId=>request('recallPreview',{token:token(),mailId}),recall:(mailId,recipientUserIds)=>request('recallMessage',{token:token(),mailId,recipientUserIds})}
 })();
 
 (() => {
@@ -50,6 +50,8 @@ MailboxAPI.requireLogin();
 const $=id=>document.getElementById(id);
 const folders={INBOX:'Inbox',SENT:'Sent',DRAFT:'Drafts',STARRED:'Starred',ARCHIVE:'Archive',SPAM:'Spam',TRASH:'Trash'};
 let currentFolder=sessionStorage.getItem('mailbox_folder')||'INBOX';
+let currentLabelId=sessionStorage.getItem('mailbox_label_id')||'';
+let userLabels=[];
 let currentPage=1,pageSize=25,totalPages=1,currentMessages=[],selectedIds=new Set(),selectedMailId='',selectedThreadMailId='',selectedMessage=null,selectedAttachments=[],threadMessages=[];
 let searchTimer=null,silentTimer=null,loading=false,loadSequence=0,composeMode='new',originalMessage=null,originalAttachments=[],sending=false,attachmentFiles=[];
 const folderCache=new Map();
@@ -199,8 +201,8 @@ function formatDate(value) {
 function formatSize(bytes){const n=Number(bytes||0);if(!n)return '';if(n<1024)return n+' B';if(n<1048576)return (n/1024).toFixed(1)+' KB';if(n<1073741824)return (n/1048576).toFixed(1)+' MB';return (n/1073741824).toFixed(1)+' GB'}
 function showOverlay(){ $('loadingOverlay').classList.add('show'); $('loadingOverlay').setAttribute('aria-hidden','false') }
 function hideOverlay(){ $('loadingOverlay').classList.remove('show'); $('loadingOverlay').setAttribute('aria-hidden','true') }
-function saveFolder(){sessionStorage.setItem('mailbox_folder',currentFolder)}
-function updateFolderUI(){document.querySelectorAll('.folder').forEach(b=>b.classList.toggle('active',b.dataset.folder===currentFolder));$('listTitle').textContent=folders[currentFolder]||currentFolder}
+function saveFolder(){sessionStorage.setItem('mailbox_folder',currentFolder);sessionStorage.setItem('mailbox_label_id',currentLabelId)}
+function updateFolderUI(){document.querySelectorAll('.folder').forEach(b=>b.classList.toggle('active',b.dataset.folder===currentFolder));document.querySelectorAll('[data-label-id]').forEach(b=>b.classList.toggle('active',b.dataset.labelId===currentLabelId&&currentFolder==='LABEL'));$('mobileLabelsBtn')?.classList.toggle('active',currentFolder==='LABEL');const label=userLabels.find(x=>x.labelId===currentLabelId);$('listTitle').textContent=currentFolder==='LABEL'?(label?label.name:'Label'): (folders[currentFolder]||currentFolder)}
 function signature(list){return (list||[]).map(m=>[m.mailId,m.date,m.subject,m.isRead?'1':'0',m.isStarred?'1':'0',m.threadId||'',m.conversationCount||1].join('|')).join('~')}
 
 /* =========================================================
@@ -925,7 +927,7 @@ const ComposerManager = (() => {
 /* =========================================================
    MAILBOX LOADING
    ========================================================= */
-function cacheKey(folder=currentFolder,page=1){return `${folder}|${$('searchInput').value.trim().toLowerCase()}|${page}|${pageSize}|${currentSort}`}
+function cacheKey(folder=currentFolder,page=1){return `${folder}|${currentLabelId}|${$('searchInput').value.trim().toLowerCase()}|${page}|${pageSize}|${currentSort}`}
 
 function applyMailboxData(data){
  currentMessages=sortMessages(data.messages);
@@ -962,7 +964,7 @@ async function load(page=1,opts={}){
  loading=true;
  if(!cached && !opts.silent)renderListLoading();
  try{
-  const data=await MailboxAPI.list(currentFolder,$('searchInput').value.trim(),page,pageSize,currentSort);
+  const data=await MailboxAPI.list(currentFolder,$('searchInput').value.trim(),page,pageSize,currentSort,currentLabelId);
   if(seq!==loadSequence)return;
   folderCache.set(key,{data,time:Date.now()});
   const changed = signature(data.messages||[]) !== signature(currentMessages) || Number(data.total||0)!==Number(currentMessages.length);
@@ -1287,8 +1289,10 @@ function renderThread(){
      const fileName=String(a.fileName||a.name||'Attachment');
      return `<a class="attachment" href="${escAttr(url)}" download="${escAttr(fileName)}" target="_blank" rel="noopener noreferrer"><span><i class="bi bi-download"></i></span><span title="${escAttr(fileName)}">${esc(fileName)}</span><small>${esc(formatSize(a.size||a.fileSize))}</small></a>`;
    }).join('');
+   const assignedIds=Array.isArray(m.labelIds)?m.labelIds:[];
+   const labelButton=`<button type="button" class="thread-label-btn${assignedIds.length?' has-label':''}" data-label-open="${mid}" title="${assignedIds.length?`${assignedIds.length} label(s) assigned — manage labels`:'Manage labels'}" aria-label="Manage labels for this message"><i class="bi bi-tag${assignedIds.length?'-fill':''}"></i>${assignedIds.length?`<span class="thread-label-count">${assignedIds.length}</span>`:''}</button>`;
    return `<article class="thread-message ${expanded?'expanded':''} ${selected?'selected':''}" data-thread-mail="${mid}">
-     <div class="thread-message-head" role="button" tabindex="0" aria-expanded="${expanded}" data-thread-toggle="${mid}">${threadAvatarMarkup(m)}<div class="thread-person"><div class="thread-person-name">${esc(m.senderName||m.senderEmail||'Unknown sender')}</div><div class="thread-person-email">${esc(m.senderEmail||'')}</div><div class="thread-recipient-line"><span class="thread-recipients">${recipients||'Recipients not available'}</span><span class="thread-folder"><i class="bi bi-folder2"></i> ${esc(folderLabel)}</span></div></div><time class="thread-date">${esc(formatDate(m.date)||m.date||'')}</time></div>
+     <div class="thread-message-head" role="button" tabindex="0" aria-expanded="${expanded}" data-thread-toggle="${mid}">${threadAvatarMarkup(m)}<div class="thread-person"><div class="thread-person-name">${esc(m.senderName||m.senderEmail||'Unknown sender')}</div><div class="thread-person-email">${esc(m.senderEmail||'')}</div><div class="thread-recipient-line"><span class="thread-recipients">${recipients||'Recipients not available'}</span><span class="thread-folder"><i class="bi bi-folder2"></i> ${esc(folderLabel)}</span>${labelButton}</div></div><time class="thread-date">${esc(formatDate(m.date)||m.date||'')}</time></div>
      <div class="thread-message-body">${body}</div>
      ${attachments?`<div class="thread-attachments">${attachments}</div>`:''}
      <div class="thread-message-actions">
@@ -1304,6 +1308,88 @@ function renderThread(){
    </article>`;
  }).join('');
 }
+
+/* =========================================================
+   USER-SPECIFIC MESSAGE LABELS
+   ========================================================= */
+let labelTargetMailId='';
+let availableMessageLabels=[];
+let selectedMessageLabelIds=new Set();
+let selectedLabelColour='#64748B';
+
+function setLabelColour(colour){
+ const value=/^#[0-9a-f]{6}$/i.test(String(colour||''))?String(colour).toUpperCase():'#64748B';
+ selectedLabelColour=value;$('customLabelColour').value=value;
+ $('labelColourSwatches').querySelectorAll('[data-colour]').forEach(btn=>{
+   const active=btn.dataset.colour.toUpperCase()===value;
+   btn.classList.toggle('active',active);btn.setAttribute('aria-pressed',String(active));
+ });
+}
+function updateLabelSelectedCount(){$('messageLabelSelectedCount').textContent=`${selectedMessageLabelIds.size} selected`;}
+function renderMessageLabelOptions(){
+ const host=$('messageLabelList');
+ if(!availableMessageLabels.length){host.innerHTML='<div class="label-empty">No labels yet. Create your first label above.</div>';updateLabelSelectedCount();return;}
+ host.innerHTML=availableMessageLabels.map(label=>{
+   const id=String(label.labelId||'');
+   const colour=/^#[0-9a-f]{6}$/i.test(String(label.color||''))?label.color:'#64748B';
+   return `<label class="label-option${selectedMessageLabelIds.has(id)?' selected':''}"><input type="checkbox" data-message-label-id="${escAttr(id)}" ${selectedMessageLabelIds.has(id)?'checked':''}><span class="label-dot" style="background:${escAttr(colour)}"></span><span class="label-option-name">${esc(label.name||'Untitled label')}</span><span class="label-option-date">${esc(label.createdDate||'')}</span></label>`;
+ }).join('');
+ host.querySelectorAll('[data-message-label-id]').forEach(cb=>cb.addEventListener('change',()=>{
+   const id=cb.dataset.messageLabelId;if(cb.checked)selectedMessageLabelIds.add(id);else selectedMessageLabelIds.delete(id);cb.closest('.label-option')?.classList.toggle('selected',cb.checked);updateLabelSelectedCount();
+ }));
+ updateLabelSelectedCount();
+}
+function closeMessageLabelModal(){$('messageLabelModal').classList.remove('show');$('messageLabelModal').setAttribute('aria-hidden','true');labelTargetMailId='';}
+async function openMessageLabelModal(mailId){
+ labelTargetMailId=String(mailId||'');if(!labelTargetMailId)return;
+ $('messageLabelSubtitle').textContent='Choose labels for this message.';$('newLabelName').value='';
+ selectedMessageLabelIds=new Set();availableMessageLabels=[];
+ $('messageLabelList').innerHTML='<div class="label-empty">Loading your labels…</div>';
+ $('messageLabelModal').classList.add('show');$('messageLabelModal').setAttribute('aria-hidden','false');
+ try{
+   const target=labelTargetMailId;const result=await MailboxAPI.getLabels(target);
+   if(labelTargetMailId!==target)return;
+   availableMessageLabels=Array.isArray(result.labels)?result.labels:[];
+   selectedMessageLabelIds=new Set((Array.isArray(result.assignedLabelIds)?result.assignedLabelIds:[]).map(String));
+   renderMessageLabelOptions();$('newLabelName').focus();
+ }catch(err){$('messageLabelList').innerHTML=`<div class="label-empty">Unable to load labels.<br>${esc(err.message||'Please try again.')}</div>`;}
+}
+async function createMessageLabel(){
+ const name=$('newLabelName').value.trim();if(!name){showAlert('Enter a label name.','warning');$('newLabelName').focus();return;}
+ const btn=$('createMessageLabelBtn');if(btn.disabled)return;btn.disabled=true;btn.textContent='Adding…';
+ try{
+   const result=await MailboxAPI.createLabel(name,selectedLabelColour);
+   if(result.label){availableMessageLabels=[result.label,...availableMessageLabels];selectedMessageLabelIds.add(String(result.label.labelId));}
+   await refreshUserLabels();
+   $('newLabelName').value='';renderMessageLabelOptions();showAlert('Label created. Select or clear labels, then apply.','success',2200);
+ }catch(err){showAlert(err.message||'Unable to create label.','error');}
+ finally{btn.disabled=false;btn.textContent='Add';}
+}
+async function saveMessageLabels(){
+ const mailId=labelTargetMailId;if(!mailId)return;const btn=$('messageLabelSave');if(btn.disabled)return;
+ btn.disabled=true;btn.textContent='Applying…';
+ try{
+   const labelIds=[...selectedMessageLabelIds];await MailboxAPI.setMessageLabels(mailId,labelIds);
+   const item=threadMessages.find(x=>String(x.message.mailId)===mailId);if(item)item.message.labelIds=labelIds;
+   const row=currentMessages.find(x=>String(x.mailId)===mailId);if(row)row.labelIds=labelIds;
+   threadCache.delete(mailId);invalidateFolderCache();folderViews.clear();renderThread();closeMessageLabelModal();await refreshUserLabels();if(currentFolder==='LABEL')load(1,{silent:true});
+   showAlert('Message labels updated.','success',2000);
+ }catch(err){showAlert(err.message||'Unable to apply labels.','error');}
+ finally{btn.disabled=false;btn.textContent='Apply labels';}
+}
+$('labelColourSwatches').addEventListener('click',e=>{const swatch=e.target.closest('[data-colour]');if(swatch)setLabelColour(swatch.dataset.colour);});
+$('customLabelColour').addEventListener('input',e=>setLabelColour(e.target.value));
+$('createMessageLabelBtn').addEventListener('click',createMessageLabel);
+$('newLabelName').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();createMessageLabel();}});
+$('messageLabelSave').addEventListener('click',saveMessageLabels);
+$('messageLabelClose').addEventListener('click',closeMessageLabelModal);
+$('messageLabelCancel').addEventListener('click',closeMessageLabelModal);
+$('messageLabelModal').addEventListener('click',e=>{if(e.target===$('messageLabelModal'))closeMessageLabelModal();});
+$('threadMessages').addEventListener('click',e=>{
+ const trigger=e.target.closest('[data-label-open]');if(!trigger)return;
+ e.preventDefault();e.stopPropagation();openMessageLabelModal(trigger.dataset.labelOpen);
+});
+setLabelColour('#64748B');
 
 async function openDraft(id){
  const row=currentMessages.find(x=>String(x.mailId)===String(id));if(!row)return;
@@ -1360,6 +1446,7 @@ async function threadMessageAction(mailId,action){
 }
 
 $('threadMessages').addEventListener('click',e=>{
+ if(e.target.closest('[data-label-open]'))return;
  const action=e.target.closest('[data-thread-action]');if(action){threadMessageAction(action.dataset.mail,action.dataset.threadAction);return;}
  const head=e.target.closest('[data-thread-toggle]');if(head){const card=head.closest('.thread-message');selectedThreadMailId=String(card.dataset.threadMail||'');$('threadMessages').querySelectorAll('.thread-message').forEach(node=>node.classList.toggle('selected',node===card));const expanded=card.classList.toggle('expanded');head.setAttribute('aria-expanded',String(expanded));}
 });
@@ -1541,7 +1628,7 @@ const prefetchPromises=new Map();
 function prefetchFolder(folder){
  const key=cacheKey(folder,1);
  if(folderCache.has(key)||prefetchPromises.has(key)||folder===currentFolder)return;
- const promise=MailboxAPI.list(folder,'',1,pageSize,currentSort).then(data=>{folderCache.set(key,{data,time:Date.now()});return data}).catch(()=>null).finally(()=>prefetchPromises.delete(key));
+ const promise=MailboxAPI.list(folder,'',1,pageSize,currentSort,folder==='LABEL'?currentLabelId:'').then(data=>{folderCache.set(key,{data,time:Date.now()});return data}).catch(()=>null).finally(()=>prefetchPromises.delete(key));
  prefetchPromises.set(key,promise);
 }
 document.querySelectorAll('.folder').forEach(b=>{
@@ -1550,7 +1637,7 @@ document.querySelectorAll('.folder').forEach(b=>{
  b.addEventListener('click',()=>{
    if(currentFolder===b.dataset.folder) { closeRead(); switchView('folders'); return; }
    folderViews.set(currentFolder,{html:$('mailList').innerHTML,scrollTop:$('mailList').scrollTop,messages:currentMessages,page:currentPage,totalPages:totalPages});
-   currentFolder=b.dataset.folder;currentPage=1;selectedMailId='';selectedMessage=null;selectedAttachments=[];saveFolder();updateFolderUI();closeRead();
+   currentFolder=b.dataset.folder;currentLabelId='';currentPage=1;selectedMailId='';selectedMessage=null;selectedAttachments=[];saveFolder();updateFolderUI();closeRead();
    const view=folderViews.get(currentFolder);const c=folderCache.get(cacheKey(currentFolder,1));
    if(!c && !view) { renderListLoading(); }
    else if(view&&view.messages){ currentMessages=sortMessages(view.messages);currentPage=view.page||1;totalPages=view.totalPages||1;renderList();updatePager({total:currentMessages.length,page:currentPage,totalPages:totalPages,hasPrevious:currentPage>1,hasNext:currentPage<totalPages});requestAnimationFrame(()=>{$('mailList').scrollTop=view.scrollTop||0}); }
@@ -1638,6 +1725,32 @@ async function silentRefresh(){
 }
 function startSilent(){clearTimeout(silentTimer);silentTimer=setTimeout(silentRefresh,30000)}
 
+function renderSidebarLabels(){
+ const host=$('sidebarLabels'); if(!host)return;
+ host.innerHTML=userLabels.length?userLabels.slice(0,12).map(l=>`<button type="button" class="sidebar-label${currentFolder==='LABEL'&&currentLabelId===l.labelId?' active':''}" data-label-id="${escAttr(l.labelId)}" title="${escAttr(l.name)}"><i class="bi bi-tag-fill" style="color:${escAttr(l.color)}"></i><span>${esc(l.name)}</span></button>`).join(''):'<div class="sidebar-label-empty">No labels yet</div>';
+}
+function renderMobileLabelPicker(){
+ const host=$('mobileLabelOptions'); if(!host)return;
+ host.innerHTML=userLabels.length?userLabels.map(l=>`<button type="button" class="mobile-label-option${currentFolder==='LABEL'&&currentLabelId===l.labelId?' active':''}" data-mobile-label-id="${escAttr(l.labelId)}"><i class="bi bi-tag-fill" style="color:${escAttr(l.color)}"></i><span>${esc(l.name)}</span>${currentFolder==='LABEL'&&currentLabelId===l.labelId?'<i class="bi bi-check2"></i>':''}</button>`).join(''):'<div class="mobile-label-empty">No labels created yet. Use a message tag icon to create one.</div>';
+}
+async function refreshUserLabels(){
+ try{const data=await MailboxAPI.getLabels('');userLabels=Array.isArray(data.labels)?data.labels:[];renderSidebarLabels();renderMobileLabelPicker();updateFolderUI();}
+ catch(err){console.warn('Unable to load labels',err)}
+}
+function openMobileLabelPicker(){renderMobileLabelPicker();$('mobileLabelPicker').classList.add('show');$('mobileLabelPicker').setAttribute('aria-hidden','false')}
+function closeMobileLabelPicker(){$('mobileLabelPicker').classList.remove('show');$('mobileLabelPicker').setAttribute('aria-hidden','true')}
+function selectUserLabel(labelId){
+ const label=userLabels.find(x=>x.labelId===labelId);if(!label)return;
+ folderViews.set(currentFolder,{html:$('mailList').innerHTML,scrollTop:$('mailList').scrollTop,messages:currentMessages,page:currentPage,totalPages:totalPages});
+ currentFolder='LABEL';currentLabelId=labelId;currentPage=1;selectedMailId='';selectedMessage=null;selectedAttachments=[];selectedIds.clear();saveFolder();updateFolderUI();renderSidebarLabels();renderMobileLabelPicker();closeMobileLabelPicker();closeRead();folderViews.delete('LABEL');invalidateFolderCache('LABEL');renderListLoading();load(1,{silent:true});switchView('folders');
+}
+document.addEventListener('click',e=>{
+ const desktop=e.target.closest('[data-label-id]');if(desktop){selectUserLabel(desktop.dataset.labelId);return;}
+ const mobile=e.target.closest('[data-mobile-label-id]');if(mobile){selectUserLabel(mobile.dataset.mobileLabelId);return;}
+ if(e.target.closest('#mobileLabelsBtn')){openMobileLabelPicker();return;}
+ if(e.target.closest('[data-close-label-picker]')||e.target.id==='mobileLabelPicker')closeMobileLabelPicker();
+});
+
 function initSplitter(){
  const handle=$('paneSplitter'),main=document.querySelector('.main'),mailArea=document.querySelector('.mail-area');
  if(!handle||!main||!mailArea)return;
@@ -1653,6 +1766,8 @@ window.addEventListener('resize',()=>{if(window.matchMedia('(max-width:760px)').
 initNotificationAudio();
 initSplitter();
 updateFolderUI();
+renderSidebarLabels();
+refreshUserLabels();
 switchView('folders');
 load(1).finally(()=>startSilent());
 })();

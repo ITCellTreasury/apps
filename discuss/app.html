@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="stylesheet" href="mailbox-common.css">
-<link rel="stylesheet" href="mailbox-mobile.css?v=8">
+<link rel="stylesheet" href="mailbox-mobile.css?v=9-labels">
 
 <style>
 .signature-modal{position:fixed;inset:0;z-index:1200;background:rgba(15,23,42,.58);display:none;align-items:center;justify-content:center;padding:18px}
@@ -291,6 +291,42 @@
   }
 }
 
+
+/* User label picker — styled consistently with Mail ID Details */
+.label-modal{position:fixed;inset:0;z-index:1250;display:none;align-items:center;justify-content:center;padding:18px;background:rgba(15,23,42,.58)}
+.label-modal.show{display:flex}
+.label-dialog{width:min(460px,100%);max-height:min(82vh,680px);overflow:auto;background:var(--surface,#fff);color:var(--text,#172033);border:1px solid var(--border,#dbe2ea);border-radius:15px;box-shadow:0 24px 70px rgba(0,0,0,.28)}
+.label-dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:17px 18px;border-bottom:1px solid var(--border,#e2e8f0)}
+.label-dialog-head h3{margin:0 0 4px;font-size:17px}.label-dialog-head p{margin:0;color:var(--muted,#64748b);font-size:12px}
+.label-dialog-body{padding:16px 18px}
+.label-create-title,.label-recent-title{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted,#64748b);margin:0 0 10px}
+.label-create-row{display:flex;gap:8px;align-items:center}
+.label-name-input{min-width:0;flex:1;padding:10px 11px;border:1px solid var(--border,#cbd5e1);border-radius:8px;background:var(--input-bg,#fff);color:inherit;font:inherit}
+.label-add-btn{border:0;border-radius:8px;padding:10px 13px;background:var(--accent,#4f46e5);color:#fff;font-weight:650;cursor:pointer}
+.label-colour-area{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0 17px}
+.label-colour-swatches{display:flex;flex-wrap:wrap;gap:7px}
+.label-colour-swatch{width:24px;height:24px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)}
+.label-colour-swatch[aria-pressed="true"]{outline:2px solid var(--text,#172033);outline-offset:2px}
+.label-custom-colour{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted,#64748b);cursor:pointer}
+.label-custom-colour input{width:27px;height:27px;padding:0;border:0;background:transparent;cursor:pointer}
+.label-list{display:flex;flex-direction:column;gap:5px;max-height:245px;overflow:auto}
+.label-option{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border:1px solid transparent;border-radius:8px;background:transparent;color:inherit;text-align:left;cursor:pointer}
+.label-option:hover{background:var(--hover,rgba(100,116,139,.09))}
+.label-option.selected{border-color:var(--border,#cbd5e1);background:var(--hover,rgba(100,116,139,.08))}
+.label-dot{width:11px;height:11px;border-radius:50%;flex:0 0 11px}
+.label-option-name{flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px}
+.label-option-date{font-size:10px;color:var(--muted,#64748b);white-space:nowrap}
+.label-option-check{font-size:16px;color:var(--accent,#4f46e5)}
+.label-empty{padding:14px 8px;color:var(--muted,#64748b);font-size:13px;text-align:center}
+.label-dialog-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 18px 16px;border-top:1px solid var(--border,#e2e8f0)}
+.label-dialog-foot small{color:var(--muted,#64748b)}
+.label-actions{display:flex;gap:8px}
+.thread-label-btn{display:inline-flex;align-items:center;justify-content:center;width:25px;height:25px;margin-left:5px;border:0;border-radius:6px;background:transparent;color:var(--muted,#64748b);cursor:pointer;vertical-align:middle}
+.thread-label-btn:hover{background:var(--hover,rgba(100,116,139,.1));color:var(--accent,#4f46e5)}
+.thread-label-btn.has-label{color:var(--accent,#4f46e5)}
+.thread-label-count{font-size:9px;font-weight:700;margin-left:2px;line-height:1}
+@media(max-width:520px){.label-modal{padding:10px;align-items:center}.label-dialog{max-height:88vh}.label-dialog-body{padding:14px}.label-dialog-foot{padding:11px 14px 14px}}
+
 </style>
 
 </head>
@@ -461,6 +497,9 @@
       <button class="folder" data-folder="ARCHIVE"><i class="bi bi-archive"></i><span>Archive</span></button>
       <button class="folder" data-folder="SPAM"><i class="bi bi-exclamation-triangle"></i><span>Spam</span></button>
       <button class="folder" data-folder="TRASH"><i class="bi bi-trash3"></i><span>Trash</span></button>
+      <div class="sidebar-label-heading"><i class="bi bi-tags"></i> Labels</div>
+      <div id="sidebarLabels" class="sidebar-label-list"></div>
+      <button id="mobileLabelsBtn" class="folder mobile-labels-btn" type="button" aria-label="Show labels"><i class="bi bi-tags"></i><span>Labels</span></button>
     </aside>
     <section class="mail-area">
       <div class="list-head">
@@ -545,7 +584,46 @@
   </div>
 </div>
 
-<script src="mailbox-app.js?v=8" defer></script>
+
+<!-- User-specific message label picker. mailbox-app.js will load and save labels. -->
+<div id="messageLabelModal" class="label-modal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="messageLabelTitle">
+  <div class="label-dialog">
+    <div class="label-dialog-head">
+      <div><h3 id="messageLabelTitle">Labels</h3><p id="messageLabelSubtitle">Choose labels for this message.</p></div>
+      <button type="button" id="messageLabelClose" class="icon-btn" aria-label="Close labels">×</button>
+    </div>
+    <div class="label-dialog-body">
+      <div class="label-create-title">Add new label</div>
+      <div class="label-create-row">
+        <input id="newLabelName" class="label-name-input" type="text" maxlength="40" placeholder="Enter label name" autocomplete="off">
+        <button type="button" id="createMessageLabelBtn" class="label-add-btn">Add</button>
+      </div>
+      <div class="label-colour-area">
+        <div id="labelColourSwatches" class="label-colour-swatches" aria-label="Choose label colour">
+          <button type="button" class="label-colour-swatch" data-colour="#EF4444" style="background:#EF4444" aria-label="Red" aria-pressed="false"></button>
+          <button type="button" class="label-colour-swatch" data-colour="#F97316" style="background:#F97316" aria-label="Orange" aria-pressed="false"></button>
+          <button type="button" class="label-colour-swatch" data-colour="#EAB308" style="background:#EAB308" aria-label="Yellow" aria-pressed="false"></button>
+          <button type="button" class="label-colour-swatch" data-colour="#22C55E" style="background:#22C55E" aria-label="Green" aria-pressed="false"></button>
+          <button type="button" class="label-colour-swatch" data-colour="#14B8A6" style="background:#14B8A6" aria-label="Teal" aria-pressed="false"></button>
+          <button type="button" class="label-colour-swatch" data-colour="#3B82F6" style="background:#3B82F6" aria-label="Blue" aria-pressed="false"></button>
+          <button type="button" class="label-colour-swatch" data-colour="#6366F1" style="background:#6366F1" aria-label="Indigo" aria-pressed="false"></button>
+          <button type="button" class="label-colour-swatch" data-colour="#A855F7" style="background:#A855F7" aria-label="Purple" aria-pressed="false"></button>
+          <button type="button" class="label-colour-swatch" data-colour="#EC4899" style="background:#EC4899" aria-label="Pink" aria-pressed="false"></button>
+          <button type="button" class="label-colour-swatch" data-colour="#64748B" style="background:#64748B" aria-label="Slate" aria-pressed="true"></button>
+        </div>
+        <label class="label-custom-colour" title="Add a custom colour">Add colour <input id="customLabelColour" type="color" value="#64748B" aria-label="Custom label colour"></label>
+      </div>
+      <div class="label-recent-title">Your labels</div>
+      <div id="messageLabelList" class="label-list"><div class="label-empty">Loading labels…</div></div>
+    </div>
+    <div class="label-dialog-foot">
+      <small id="messageLabelSelectedCount">0 selected</small>
+      <div class="label-actions"><button type="button" id="messageLabelCancel" class="secondary-btn">Cancel</button><button type="button" id="messageLabelSave" class="send-btn">Apply labels</button></div>
+    </div>
+  </div>
+</div>
+
+<script src="mailbox-app.js?v=9-labels" defer></script>
 <script src="mailbox-profile.js?v=2" defer></script>
 
 <script>
@@ -595,5 +673,12 @@
 })();
 </script>
 
+<div id="mobileLabelPicker" class="mobile-label-picker" aria-hidden="true">
+  <div class="mobile-label-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="mobileLabelPickerTitle">
+    <div class="mobile-label-picker-head"><div><h3 id="mobileLabelPickerTitle">Your labels</h3><p>Choose a label to filter messages</p></div><button type="button" class="icon-btn" data-close-label-picker aria-label="Close"><i class="bi bi-x-lg"></i></button></div>
+    <div id="mobileLabelOptions" class="mobile-label-options"></div>
+    <div class="mobile-label-picker-foot"><button type="button" class="secondary-btn" data-close-label-picker>Close</button></div>
+  </div>
+</div>
 </body>
 </html>

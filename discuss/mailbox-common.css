@@ -1393,3 +1393,7 @@ html[data-theme-mode="dark"]{color-scheme:dark;--bg:#0c1117;--panel:#111820;--so
     inset: 0 -5px;
   }
 }
+{
+  scrollbar-width: thin;
+  scrollbar-color: var(--primary) var(--scrollbar-track);
+}
