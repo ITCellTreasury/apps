@@ -1,5 +1,5 @@
 
-window.MAILBOX_API_URL=window.MAILBOX_API_URL||'https://script.google.com/macros/s/AKfycbzaB70sM-1aatZ2HQZj3f4giz9q1Znlg22caOjEPMPMBc36egqs5yeZr9mxAckpZPIi/exec';
+window.MAILBOX_API_URL=window.MAILBOX_API_URL||'https://script.google.com/macros/s/AKfycbxecY9AujSPUn8_m8_7q67lxy6RecUfteHE4r1_2Cb5J62L3V5eHjIrpJy1nrDkQDR3/exec';
 const MailboxAPI=(()=>{
  const inFlightRequests=new Map();
  const READ_ACTIONS=new Set(['mailbox','getMessage','getThread','bootstrap','listMailboxUsers','listThreadProfileImages','suggestRecipients','getProfile']);
@@ -1751,6 +1751,33 @@ document.addEventListener('click',e=>{
  if(e.target.closest('[data-close-label-picker]')||e.target.id==='mobileLabelPicker')closeMobileLabelPicker();
 });
 
+
+/* Mobile bottom navigation: recalculate after login navigation, first paint,
+   viewport restoration and orientation changes. This avoids the stale layout
+   that previously became correct only after a manual page reload. */
+function syncMobileFolderNavigation(){
+ const sidebar=document.querySelector('.sidebar');
+ if(!sidebar)return;
+ const mobile=window.matchMedia('(max-width:760px)').matches;
+ sidebar.classList.toggle('mobile-folder-navigation',mobile);
+ if(mobile){
+   sidebar.querySelectorAll(':scope > .folder').forEach(button=>{
+     button.style.removeProperty('position');
+   });
+ }
+}
+function scheduleMobileFolderNavigationSync(){
+ requestAnimationFrame(()=>{
+   syncMobileFolderNavigation();
+   requestAnimationFrame(syncMobileFolderNavigation);
+ });
+}
+window.addEventListener('pageshow',scheduleMobileFolderNavigationSync);
+window.addEventListener('orientationchange',()=>setTimeout(scheduleMobileFolderNavigationSync,80));
+window.addEventListener('resize',scheduleMobileFolderNavigationSync,{passive:true});
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',scheduleMobileFolderNavigationSync,{once:true});
+else scheduleMobileFolderNavigationSync();
+
 function initSplitter(){
  const handle=$('paneSplitter'),main=document.querySelector('.main'),mailArea=document.querySelector('.mail-area');
  if(!handle||!main||!mailArea)return;
@@ -1769,5 +1796,6 @@ updateFolderUI();
 renderSidebarLabels();
 refreshUserLabels();
 switchView('folders');
-load(1).finally(()=>startSilent());
+scheduleMobileFolderNavigationSync();
+load(1).finally(()=>{scheduleMobileFolderNavigationSync();startSilent()});
 })();
