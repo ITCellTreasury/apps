@@ -354,3 +354,26 @@ button,input,select,textarea{touch-action:manipulation}
   }
 }
 
+
+
+/* User labels navigation */
+.sidebar-label-heading{font-size:11px;font-weight:750;color:var(--muted);padding:15px 14px 6px;letter-spacing:.06em;text-transform:uppercase}
+.sidebar-label-list{display:flex;flex-direction:column;gap:2px;padding:0 7px 12px;min-width:0}
+.sidebar-label{display:flex;align-items:center;gap:11px;width:100%;min-height:37px;padding:7px 12px;border:0;border-radius:8px;background:transparent;color:var(--text);text-align:left;cursor:pointer;font:inherit;font-size:13px}
+.sidebar-label i{font-size:14px;flex:0 0 15px}.sidebar-label span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sidebar-label:hover,.sidebar-label.active{background:var(--selected);color:var(--mobile-accent);font-weight:700}.sidebar-label-empty{padding:7px 12px;color:var(--muted);font-size:12px}
+.mobile-labels-btn{display:none}
+.mobile-label-picker{display:none;position:fixed;inset:0;z-index:950;background:rgba(15,23,42,.48);align-items:flex-end;justify-content:center;padding:12px}
+.mobile-label-picker.show{display:flex}
+.mobile-label-picker-dialog{width:min(520px,100%);max-height:min(72dvh,620px);display:flex;flex-direction:column;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.25);overflow:hidden}
+.mobile-label-picker-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px;border-bottom:1px solid var(--border)}
+.mobile-label-picker-head h3{font-size:17px;margin:0 0 3px;font-weight:750}.mobile-label-picker-head p{font-size:12px;color:var(--muted);margin:0}
+.mobile-label-options{overflow:auto;padding:8px 10px;min-height:70px}.mobile-label-option{display:flex;align-items:center;gap:12px;width:100%;min-height:46px;padding:9px 12px;border:0;border-radius:9px;background:transparent;color:var(--text);text-align:left;font:inherit;cursor:pointer}.mobile-label-option>i:first-child{font-size:16px}.mobile-label-option span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mobile-label-option.active,.mobile-label-option:hover{background:var(--selected);font-weight:700}.mobile-label-option>i:last-child{color:var(--mobile-accent)}.mobile-label-empty{padding:20px 12px;color:var(--muted);font-size:13px;text-align:center}.mobile-label-picker-foot{display:flex;justify-content:flex-end;padding:10px 14px;border-top:1px solid var(--border)}
+@media(max-width:760px){
+ .sidebar-label-heading,.sidebar-label-list{display:none!important}
+ .sidebar{justify-content:space-around;gap:1px}
+ .mobile-labels-btn{display:flex;flex:1 0 0;min-width:42px;max-width:88px;height:52px;margin:0;padding:4px 1px;border-radius:11px;flex-direction:column;justify-content:center;align-items:center;gap:3px;font-size:9px;font-weight:600}
+ .mobile-labels-btn i{font-size:18px;width:auto;height:19px}
+ .mobile-labels-btn.active{color:var(--mobile-accent);background:transparent}
+ .mobile-label-picker{align-items:flex-end;padding-bottom:calc(12px + var(--mobile-safe-bottom))}
+}
+@media(min-width:761px){.mobile-label-picker{display:none!important}}
