@@ -269,3 +269,88 @@ button,input,select,textarea{touch-action:manipulation}
   .alert-box.show{transform:translate(-50%,0)!important}
   .alert-box .alert-msg{min-width:0;overflow-wrap:anywhere}
 }
+
+/* =========================================================
+   MOBILE VIEWPORT FIX — Folder navigation stays within screen
+   ========================================================= */
+@media (max-width:760px) {
+  html,
+  body {
+    width:100%;
+    height:100%;
+    min-height:0;
+    overflow:hidden !important;
+  }
+
+  .app {
+    display:flex;
+    flex-direction:column;
+    width:100%;
+    height:var(--mailbox-viewport-height, 100dvh);
+    min-height:0;
+    max-height:var(--mailbox-viewport-height, 100dvh);
+    overflow:hidden;
+    position:relative;
+  }
+
+  .topbar {
+    flex:0 0 60px;
+    height:60px;
+    min-height:60px;
+  }
+
+  .workspace-tabs {
+    flex:0 0 0;
+    height:0;
+    min-height:0;
+  }
+
+  .workspace-stage {
+    flex:1 1 auto;
+    height:0;
+    min-height:0;
+    max-height:100%;
+    position:relative;
+    overflow:hidden;
+  }
+
+  .main {
+    position:absolute;
+    inset:0;
+    width:100%;
+    height:100%;
+    min-height:0;
+    max-height:100%;
+    overflow:hidden;
+  }
+
+  .sidebar {
+    position:absolute;
+    left:0;
+    right:0;
+    bottom:0;
+    height:calc(var(--mobile-nav-height) + var(--mobile-safe-bottom));
+    max-height:calc(var(--mobile-nav-height) + var(--mobile-safe-bottom));
+    box-sizing:border-box;
+  }
+
+  .mail-area {
+    position:absolute;
+    top:0;
+    left:0;
+    right:0;
+    bottom:calc(var(--mobile-nav-height) + var(--mobile-safe-bottom));
+    height:auto;
+    min-height:0;
+    max-height:none;
+    overflow:hidden;
+  }
+
+  .mail-list {
+    flex:1 1 auto;
+    min-height:0;
+    overflow-y:auto;
+    -webkit-overflow-scrolling:touch;
+  }
+}
+

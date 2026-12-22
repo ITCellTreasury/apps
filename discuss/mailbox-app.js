@@ -46,6 +46,59 @@ const MailboxAPI=(()=>{
 
 (() => {
 'use strict';
+
+// =========================================================
+// MOBILE VIEWPORT HEIGHT FIX
+// Recalculates app height after login, browser resize,
+// orientation change and mobile browser toolbar changes.
+// =========================================================
+(function initMobileViewport() {
+  const mobileQuery = window.matchMedia('(max-width:760px)');
+
+  function updateMobileViewport() {
+    if (!mobileQuery.matches) {
+      document.documentElement.style.removeProperty(
+        '--mailbox-viewport-height'
+      );
+      return;
+    }
+
+    const viewportHeight = window.visualViewport
+      ? window.visualViewport.height
+      : window.innerHeight;
+
+    document.documentElement.style.setProperty(
+      '--mailbox-viewport-height',
+      Math.round(viewportHeight) + 'px'
+    );
+  }
+
+  // Initial calculation
+  updateMobileViewport();
+
+  // Recalculate after browser layout changes
+  window.addEventListener('resize', updateMobileViewport);
+  window.addEventListener('orientationchange', updateMobileViewport);
+  window.addEventListener('pageshow', updateMobileViewport);
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener(
+      'resize',
+      updateMobileViewport
+    );
+    window.visualViewport.addEventListener(
+      'scroll',
+      updateMobileViewport
+    );
+  }
+
+  // Recheck after the login page has handed over to this app
+  requestAnimationFrame(() => {
+    updateMobileViewport();
+    requestAnimationFrame(updateMobileViewport);
+  });
+})();
+
 MailboxAPI.requireLogin();
 const $=id=>document.getElementById(id);
 const folders={INBOX:'Inbox',SENT:'Sent',DRAFT:'Drafts',STARRED:'Starred',ARCHIVE:'Archive',SPAM:'Spam',TRASH:'Trash'};
