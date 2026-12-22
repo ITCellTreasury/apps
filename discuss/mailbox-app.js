@@ -1347,10 +1347,22 @@ async function openMessageLabelModal(mailId){
  $('messageLabelList').innerHTML='<div class="label-empty">Loading your labels…</div>';
  $('messageLabelModal').classList.add('show');$('messageLabelModal').setAttribute('aria-hidden','false');
  try{
-   const target=labelTargetMailId;const result=await MailboxAPI.getLabels(target);
+   const target=labelTargetMailId;
+   // Mailbox rows already carry labelIds. Use them first so opening the label
+   // dialog does not re-read the Labels sheet on every message.
+   const row=currentMessages.find(x=>String(x.mailId)===target);
+   const threadItem=threadMessages.find(x=>String(x.message&&x.message.mailId)===target);
+   let assignedIds=row&&Array.isArray(row.labelIds)?row.labelIds:
+     (threadItem&&Array.isArray(threadItem.message.labelIds)?threadItem.message.labelIds:null);
+   if(!userLabels.length){await refreshUserLabels();}
+   if(assignedIds===null){
+     const result=await MailboxAPI.getLabels(target);
+     assignedIds=Array.isArray(result.assignedLabelIds)?result.assignedLabelIds:[];
+     if(!userLabels.length&&Array.isArray(result.labels))cacheUserLabels(result.labels);
+   }
    if(labelTargetMailId!==target)return;
-   availableMessageLabels=Array.isArray(result.labels)?result.labels:[];
-   selectedMessageLabelIds=new Set((Array.isArray(result.assignedLabelIds)?result.assignedLabelIds:[]).map(String));
+   availableMessageLabels=userLabels.slice();
+   selectedMessageLabelIds=new Set((assignedIds||[]).map(String));
    renderMessageLabelOptions();$('newLabelName').focus();
  }catch(err){$('messageLabelList').innerHTML=`<div class="label-empty">Unable to load labels.<br>${esc(err.message||'Please try again.')}</div>`;}
 }
@@ -1360,7 +1372,13 @@ async function createMessageLabel(){
  try{
    const result=await MailboxAPI.createLabel(name,selectedLabelColour);
    if(result.label){availableMessageLabels=[result.label,...availableMessageLabels];selectedMessageLabelIds.add(String(result.label.labelId));}
-   await refreshUserLabels();
+   if(result.label){
+     const id=String(result.label.labelId||'');
+     const next=[result.label,...userLabels.filter(x=>String(x.labelId)!==id)];
+     cacheUserLabels(next);
+   }else{
+     await refreshUserLabels({force:true});
+   }
    $('newLabelName').value='';renderMessageLabelOptions();showAlert('Label created. Select or clear labels, then apply.','success',2200);
  }catch(err){showAlert(err.message||'Unable to create label.','error');}
  finally{btn.disabled=false;btn.textContent='Add';}
@@ -1372,7 +1390,7 @@ async function saveMessageLabels(){
    const labelIds=[...selectedMessageLabelIds];await MailboxAPI.setMessageLabels(mailId,labelIds);
    const item=threadMessages.find(x=>String(x.message.mailId)===mailId);if(item)item.message.labelIds=labelIds;
    const row=currentMessages.find(x=>String(x.mailId)===mailId);if(row)row.labelIds=labelIds;
-   threadCache.delete(mailId);invalidateFolderCache();folderViews.clear();renderThread();closeMessageLabelModal();await refreshUserLabels();if(currentFolder==='LABEL')load(1,{silent:true});
+   threadCache.delete(mailId);invalidateFolderCache();folderViews.clear();renderThread();closeMessageLabelModal();if(currentFolder==='LABEL')load(1,{silent:true});
    showAlert('Message labels updated.','success',2000);
  }catch(err){showAlert(err.message||'Unable to apply labels.','error');}
  finally{btn.disabled=false;btn.textContent='Apply labels';}
@@ -1733,9 +1751,34 @@ function renderMobileLabelPicker(){
  const host=$('mobileLabelOptions'); if(!host)return;
  host.innerHTML=userLabels.length?userLabels.map(l=>`<button type="button" class="mobile-label-option${currentFolder==='LABEL'&&currentLabelId===l.labelId?' active':''}" data-mobile-label-id="${escAttr(l.labelId)}"><i class="bi bi-tag-fill" style="color:${escAttr(l.color)}"></i><span>${esc(l.name)}</span>${currentFolder==='LABEL'&&currentLabelId===l.labelId?'<i class="bi bi-check2"></i>':''}</button>`).join(''):'<div class="mobile-label-empty">No labels created yet. Use a message tag icon to create one.</div>';
 }
-async function refreshUserLabels(){
- try{const data=await MailboxAPI.getLabels('');userLabels=Array.isArray(data.labels)?data.labels:[];renderSidebarLabels();renderMobileLabelPicker();updateFolderUI();}
- catch(err){console.warn('Unable to load labels',err)}
+function userLabelCacheKey(){
+ const identity=String(user.userId||user.userID||user.user_id||user.email||user.emailAddress||user.Email_Address||'').trim().toLowerCase();
+ return 'mailbox_user_labels_v1_'+(identity?encodeURIComponent(identity):'account');
+}
+function readCachedUserLabels(){
+ try{
+   const raw=localStorage.getItem(userLabelCacheKey());if(!raw)return null;
+   const saved=JSON.parse(raw);return saved&&Array.isArray(saved.labels)?saved.labels:null;
+ }catch(_){return null;}
+}
+function cacheUserLabels(labels){
+ userLabels=Array.isArray(labels)?labels:[];
+ try{localStorage.setItem(userLabelCacheKey(),JSON.stringify({version:1,savedAt:Date.now(),labels:userLabels}));}catch(err){console.warn('Unable to cache labels',err)}
+ renderSidebarLabels();renderMobileLabelPicker();updateFolderUI();
+}
+async function refreshUserLabels(options={}){
+ const cached=!options.force?readCachedUserLabels():null;
+ if(cached){userLabels=cached;renderSidebarLabels();renderMobileLabelPicker();updateFolderUI();return userLabels;}
+ try{
+   const data=await MailboxAPI.getLabels('');
+   cacheUserLabels(Array.isArray(data.labels)?data.labels:[]);
+   return userLabels;
+ }catch(err){
+   console.warn('Unable to load labels',err);
+   // Keep a previously rendered in-memory list if the network is unavailable.
+   renderSidebarLabels();renderMobileLabelPicker();updateFolderUI();
+   return userLabels;
+ }
 }
 function openMobileLabelPicker(){renderMobileLabelPicker();$('mobileLabelPicker').classList.add('show');$('mobileLabelPicker').setAttribute('aria-hidden','false')}
 function closeMobileLabelPicker(){$('mobileLabelPicker').classList.remove('show');$('mobileLabelPicker').setAttribute('aria-hidden','true')}
@@ -1752,31 +1795,37 @@ document.addEventListener('click',e=>{
 });
 
 
-/* Mobile bottom navigation: recalculate after login navigation, first paint,
-   viewport restoration and orientation changes. This avoids the stale layout
-   that previously became correct only after a manual page reload. */
+/* Navigation is revealed only after the main mailbox has rendered. Measure the
+   actual visual viewport (not the browser's layout viewport) on phones so the
+   bottom navigation fits short screens, browser chrome and orientation changes. */
 function syncMobileFolderNavigation(){
- const sidebar=document.querySelector('.sidebar');
- if(!sidebar)return;
+ const sidebar=document.querySelector('.sidebar');if(!sidebar)return;
  const mobile=window.matchMedia('(max-width:760px)').matches;
  sidebar.classList.toggle('mobile-folder-navigation',mobile);
  if(mobile){
-   sidebar.querySelectorAll(':scope > .folder').forEach(button=>{
-     button.style.removeProperty('position');
-   });
+   const viewportHeight=Math.round((window.visualViewport&&window.visualViewport.height)||window.innerHeight||window.screen.height||640);
+   const navHeight=Math.max(52,Math.min(66,Math.round(viewportHeight*.095)));
+   document.documentElement.style.setProperty('--app-viewport-height',viewportHeight+'px');
+   document.documentElement.style.setProperty('--mobile-nav-height',navHeight+'px');
+   const buttons=sidebar.querySelectorAll(':scope > .folder');
+   const availableWidth=Math.max(240,Math.floor(sidebar.getBoundingClientRect().width)-6);
+   const itemWidth=availableWidth/Math.max(1,buttons.length);
+   const labelSize=Math.max(7,Math.min(9,itemWidth*.22));
+   sidebar.style.setProperty('--mobile-folder-label-size',labelSize+'px');
+   buttons.forEach(button=>button.style.removeProperty('position'));
+ }else{
+   document.documentElement.style.removeProperty('--mobile-nav-height');
+   document.documentElement.style.removeProperty('--app-viewport-height');
+   sidebar.style.removeProperty('--mobile-folder-label-size');
  }
 }
 function scheduleMobileFolderNavigationSync(){
- requestAnimationFrame(()=>{
-   syncMobileFolderNavigation();
-   requestAnimationFrame(syncMobileFolderNavigation);
- });
+ requestAnimationFrame(()=>{syncMobileFolderNavigation();requestAnimationFrame(syncMobileFolderNavigation)});
 }
 window.addEventListener('pageshow',scheduleMobileFolderNavigationSync);
-window.addEventListener('orientationchange',()=>setTimeout(scheduleMobileFolderNavigationSync,80));
+window.addEventListener('orientationchange',()=>setTimeout(scheduleMobileFolderNavigationSync,100));
 window.addEventListener('resize',scheduleMobileFolderNavigationSync,{passive:true});
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',scheduleMobileFolderNavigationSync,{once:true});
-else scheduleMobileFolderNavigationSync();
+if(window.visualViewport)window.visualViewport.addEventListener('resize',scheduleMobileFolderNavigationSync,{passive:true});
 
 function initSplitter(){
  const handle=$('paneSplitter'),main=document.querySelector('.main'),mailArea=document.querySelector('.mail-area');
@@ -1793,9 +1842,15 @@ window.addEventListener('resize',()=>{if(window.matchMedia('(max-width:760px)').
 initNotificationAudio();
 initSplitter();
 updateFolderUI();
-renderSidebarLabels();
-refreshUserLabels();
+const navigationSidebar=document.querySelector('.sidebar');
+if(navigationSidebar)navigationSidebar.classList.add('nav-pending');
 switchView('folders');
-scheduleMobileFolderNavigationSync();
-load(1).finally(()=>{scheduleMobileFolderNavigationSync();startSilent()});
+// Load the primary mailbox first. Only then restore/render folders and labels,
+// using the per-user label cache unless a label was just created.
+load(1).finally(async()=>{
+ await refreshUserLabels();
+ if(navigationSidebar)navigationSidebar.classList.remove('nav-pending');
+ scheduleMobileFolderNavigationSync();
+ startSilent();
+});
 })();
