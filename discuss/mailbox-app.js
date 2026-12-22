@@ -46,59 +46,6 @@ const MailboxAPI=(()=>{
 
 (() => {
 'use strict';
-
-// =========================================================
-// MOBILE VIEWPORT HEIGHT FIX
-// Recalculates app height after login, browser resize,
-// orientation change and mobile browser toolbar changes.
-// =========================================================
-(function initMobileViewport() {
-  const mobileQuery = window.matchMedia('(max-width:760px)');
-
-  function updateMobileViewport() {
-    if (!mobileQuery.matches) {
-      document.documentElement.style.removeProperty(
-        '--mailbox-viewport-height'
-      );
-      return;
-    }
-
-    const viewportHeight = window.visualViewport
-      ? window.visualViewport.height
-      : window.innerHeight;
-
-    document.documentElement.style.setProperty(
-      '--mailbox-viewport-height',
-      Math.round(viewportHeight) + 'px'
-    );
-  }
-
-  // Initial calculation
-  updateMobileViewport();
-
-  // Recalculate after browser layout changes
-  window.addEventListener('resize', updateMobileViewport);
-  window.addEventListener('orientationchange', updateMobileViewport);
-  window.addEventListener('pageshow', updateMobileViewport);
-
-  if (window.visualViewport) {
-    window.visualViewport.addEventListener(
-      'resize',
-      updateMobileViewport
-    );
-    window.visualViewport.addEventListener(
-      'scroll',
-      updateMobileViewport
-    );
-  }
-
-  // Recheck after the login page has handed over to this app
-  requestAnimationFrame(() => {
-    updateMobileViewport();
-    requestAnimationFrame(updateMobileViewport);
-  });
-})();
-
 MailboxAPI.requireLogin();
 const $=id=>document.getElementById(id);
 const folders={INBOX:'Inbox',SENT:'Sent',DRAFT:'Drafts',STARRED:'Starred',ARCHIVE:'Archive',SPAM:'Spam',TRASH:'Trash'};
@@ -1300,6 +1247,29 @@ function threadAvatarMarkup(m){
  return `<div class="thread-avatar${photo?' has-photo':''}"><span>${fallback}</span>${photo?`<img src="${escAttr(photo)}" alt="" loading="eager" referrerpolicy="no-referrer" onerror="this.style.display='none';this.parentElement.classList.remove('has-photo')">`:''}</div>`;
 }
 
+function getDriveFileId(attachment){
+ const direct=String(attachment?.driveFileId||attachment?.fileId||attachment?.file_id||attachment?.id||'').trim();
+ if(direct)return direct;
+ const raw=String(attachment?.url||attachment?.downloadUrl||attachment?.fileUrl||'').trim();
+ if(!raw)return '';
+ try{
+   const u=new URL(raw,window.location.href);
+   const queryId=u.searchParams.get('id')||u.searchParams.get('fileId');
+   if(queryId)return queryId;
+   const match=u.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]+)/)||u.pathname.match(/\/d\/([a-zA-Z0-9_-]+)/);
+   return match?match[1]:'';
+ }catch(_){
+   const match=raw.match(/(?:[?&]id=|\/file\/d\/|\/d\/)([a-zA-Z0-9_-]+)/);
+   return match?match[1]:'';
+ }
+}
+
+function attachmentDownloadUrl(attachment){
+ const id=getDriveFileId(attachment);
+ if(id)return 'https://drive.google.com/uc?export=download&id='+encodeURIComponent(id);
+ return String(attachment?.downloadUrl||attachment?.url||attachment?.fileUrl||'#');
+}
+
 function renderThread(){
  const host=$('threadMessages');
  const ordered=threadMessages.slice().reverse();
@@ -1312,7 +1282,11 @@ function renderThread(){
    const folderLabel=folders[folderKey]||String(rawFolder||'');
    const recipients=[m.to?`To: ${esc(m.to)}`:'',m.cc?`Cc: ${esc(m.cc)}`:'',m.bcc?`Bcc: ${esc(m.bcc)}`:''].filter(Boolean).join(' · ');
    const body=String(m.bodyType||'').toUpperCase()==='HTML'?(m.body||''):`<div class="thread-plain-body">${esc(m.body||'')}</div>`;
-   const attachments=files.map(a=>`<a class="attachment" href="${escAttr(a.url||'#')}" target="_blank" rel="noopener noreferrer" download><span><i class="bi bi-paperclip"></i></span><span title="${escAttr(a.fileName)}">${esc(a.fileName||'Attachment')}</span><small>${esc(formatSize(a.size))}</small></a>`).join('');
+   const attachments=files.map(a=>{
+     const url=attachmentDownloadUrl(a);
+     const fileName=String(a.fileName||a.name||'Attachment');
+     return `<a class="attachment" href="${escAttr(url)}" download="${escAttr(fileName)}" target="_blank" rel="noopener noreferrer"><span><i class="bi bi-download"></i></span><span title="${escAttr(fileName)}">${esc(fileName)}</span><small>${esc(formatSize(a.size||a.fileSize))}</small></a>`;
+   }).join('');
    return `<article class="thread-message ${expanded?'expanded':''} ${selected?'selected':''}" data-thread-mail="${mid}">
      <div class="thread-message-head" role="button" tabindex="0" aria-expanded="${expanded}" data-thread-toggle="${mid}">${threadAvatarMarkup(m)}<div class="thread-person"><div class="thread-person-name">${esc(m.senderName||m.senderEmail||'Unknown sender')}</div><div class="thread-person-email">${esc(m.senderEmail||'')}</div><div class="thread-recipient-line"><span class="thread-recipients">${recipients||'Recipients not available'}</span><span class="thread-folder"><i class="bi bi-folder2"></i> ${esc(folderLabel)}</span></div></div><time class="thread-date">${esc(formatDate(m.date)||m.date||'')}</time></div>
      <div class="thread-message-body">${body}</div>
@@ -1393,24 +1367,64 @@ $('threadMessages').addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===
 
 function openThreadPopup(printAfterOpen=false){
  const subject=String(selectedMessage?.subject||$('readSubject').textContent||'(No subject)');
- const threadHtml=$('threadMessages').innerHTML;
- const popup=window.open('','mailbox-thread-'+Date.now(),'width=920,height=760,resizable=yes,scrollbars=yes');
+ const ordered=threadMessages.slice().reverse();
+ if(!ordered.length){showAlert('No conversation messages are available to display.','warning');return;}
+ const messagesHtml=ordered.map((item,index)=>{
+   const m=item.message||{},files=Array.isArray(item.attachments)?item.attachments:[];
+   const sender=String(m.senderName||m.senderEmail||m.fromName||'Unknown sender');
+   const senderEmail=String(m.senderEmail||m.fromEmail||'');
+   const date=String(formatDate(m.date)||m.date||'');
+   const to=String(m.to||''),cc=String(m.cc||''),bcc=String(m.bcc||'');
+   const folderRaw=String(m.folder||m.Folder||m.folderName||m.mailFolder||currentFolder||'');
+   const folder=folders[folderRaw.toUpperCase()]||folderRaw;
+   const messageSubject=String(m.subject||subject||'(No subject)');
+   const body=String(m.bodyType||'').toUpperCase()==='HTML'
+     ? String(m.body||'')
+     : `<div class="plain-body">${esc(m.body||'')}</div>`;
+   const details=[
+     `<div><b>From:</b> ${esc(sender)}${senderEmail?` &lt;${esc(senderEmail)}&gt;`:''}</div>`,
+     to?`<div><b>To:</b> ${esc(to)}</div>`:'',
+     cc?`<div><b>Cc:</b> ${esc(cc)}</div>`:'',
+     bcc?`<div><b>Bcc:</b> ${esc(bcc)}</div>`:'',
+     folder?`<div><b>Folder:</b> ${esc(folder)}</div>`:'',
+     date?`<div><b>Date:</b> ${esc(date)}</div>`:''
+   ].filter(Boolean).join('');
+   const filesHtml=files.map(a=>{
+     const name=String(a.fileName||a.name||'Attachment');
+     const url=attachmentDownloadUrl(a);
+     return `<a class="file-link" href="${escAttr(url)}" download="${escAttr(name)}" target="_blank" rel="noopener noreferrer"><span>↓</span> ${esc(name)} <small>${esc(formatSize(a.size||a.fileSize))}</small></a>`;
+   }).join('');
+   return `<article class="export-message">
+     <header class="export-message-head"><div><div class="export-sender">${esc(sender)}</div><div class="export-email">${esc(senderEmail)}</div></div><time>${esc(date)}</time></header>
+     <div class="export-details">${details}</div>
+     <div class="export-subject"><b>Subject:</b> ${esc(messageSubject)}</div>
+     <div class="export-body">${body}</div>
+     ${filesHtml?`<section class="export-attachments"><h3>Attachments (${files.length})</h3>${filesHtml}</section>`:''}
+   </article>`;
+ }).join('');
+ const popup=window.open('','mailbox-thread-'+Date.now(),'width=1000,height=820,resizable=yes,scrollbars=yes');
  if(!popup){showAlert('Your browser blocked the thread window. Allow pop-ups for this site and try again.','warning');return;}
  const safeTitle=esc(subject);
  popup.document.open();
- popup.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeTitle}</title><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"><link rel="stylesheet" href="mailbox-common.css"><style>
- *{box-sizing:border-box}body{margin:0;padding:28px;background:#f3f6fa;color:#172033;font-family:Inter,Segoe UI,Arial,sans-serif}
- .print-shell{max-width:900px;margin:0 auto;background:#fff;padding:24px;border-radius:12px}
- h1{font-size:22px;margin:0 0 20px;padding-bottom:16px;border-bottom:1px solid #ddd;overflow-wrap:anywhere}
- .thread-messages{overflow:visible!important}.thread-message{break-inside:avoid;page-break-inside:avoid;margin-bottom:14px!important;border:1px solid #ddd!important;border-radius:8px!important}
- .thread-message-body{display:block!important}.thread-message-actions{display:none!important}
- .thread-message-head{break-inside:avoid}.thread-attachments a{color:#1457b8}
- @media print{body{padding:0;background:#fff}.print-shell{max-width:none;padding:0;border:0;border-radius:0}.thread-message{box-shadow:none!important}.thread-message-body{display:block!important}}
- </style></head><body><main class="print-shell"><h1>${safeTitle}</h1><section class="thread-messages">${threadHtml}</section></main></body></html>`);
+ popup.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeTitle}</title><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"><style>
+ *{box-sizing:border-box}body{margin:0;padding:28px;background:#f3f6fa;color:#172033;font-family:Inter,Segoe UI,Arial,sans-serif;font-size:14px;line-height:1.55}
+ .print-shell{max-width:960px;margin:0 auto;background:#fff;padding:30px;border-radius:12px}
+ h1{font-size:23px;line-height:1.3;margin:0 0 24px;padding-bottom:17px;border-bottom:1px solid #dce2ea;overflow-wrap:anywhere}
+ .export-message{display:block!important;break-inside:auto;page-break-inside:auto;margin:0 0 22px;padding:20px;border:1px solid #d9e0e8;border-radius:10px;background:#fff}
+ .export-message-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding-bottom:12px;border-bottom:1px solid #e8edf3}
+ .export-sender{font-weight:750;font-size:15px}.export-email{font-size:12px;color:#64748b;overflow-wrap:anywhere}.export-message-head time{font-size:12px;color:#64748b;white-space:nowrap}
+ .export-details{display:grid;gap:3px;padding:12px 0;color:#475569;font-size:12px;overflow-wrap:anywhere}
+ .export-subject{padding:10px 0;border-top:1px solid #eef1f5;font-size:13px;overflow-wrap:anywhere}
+ .export-body{display:block!important;max-width:100%;overflow-wrap:anywhere;word-break:normal;padding:12px 0;line-height:1.65}
+ .export-body img{max-width:100%;height:auto}.export-body table{max-width:100%;border-collapse:collapse}.export-body pre{white-space:pre-wrap;overflow-wrap:anywhere}.plain-body{white-space:pre-wrap;overflow-wrap:anywhere}
+ .export-attachments{border-top:1px solid #e8edf3;padding-top:12px}.export-attachments h3{font-size:13px;margin:0 0 8px}.file-link{display:flex;align-items:center;gap:8px;margin:5px 0;padding:8px 10px;border:1px solid #dbe3ee;border-radius:7px;color:#1457b8;text-decoration:none;overflow-wrap:anywhere}.file-link small{margin-left:auto;color:#64748b;white-space:nowrap}
+ @media print{body{padding:0;background:#fff}.print-shell{max-width:none;padding:0;border:0;border-radius:0}.export-message{break-inside:avoid;page-break-inside:avoid;margin-bottom:14px;border-radius:0}.export-body{display:block!important}a{color:#1457b8;text-decoration:underline}}
+ </style></head><body><main class="print-shell"><h1>${safeTitle}</h1><section class="export-thread">${messagesHtml}</section></main></body></html>`);
  popup.document.close();
  if(printAfterOpen){
-   popup.addEventListener('load',()=>{popup.focus();popup.print();},{once:true});
-   setTimeout(()=>{try{popup.focus();popup.print()}catch(_){}},700);
+   const printWhenReady=()=>{try{popup.focus();popup.print();}catch(_){}};
+   popup.addEventListener('load',printWhenReady,{once:true});
+   setTimeout(printWhenReady,900);
  }
 }
 
